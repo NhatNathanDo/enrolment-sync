@@ -311,7 +311,9 @@ export function App() {
               ) : preview ? (
                 <span className="file-selected">
                   <span className="file-name">{preview.filename}</span>
-                  <span className="file-size">Change file</span>
+                  <span className="file-size">
+                    {preview.file_size ? formatBytes(preview.file_size) : 'Loaded'}
+                  </span>
                 </span>
               ) : (
                 <span className="file-placeholder">Choose or drop a .csv file</span>

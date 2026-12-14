@@ -56,6 +56,7 @@ final class ApiController
                 'upload_id' => $stored['upload_id'],
                 'preview_token' => $stored['preview_token'],
                 'filename' => $stored['filename'],
+                'file_size' => $stored['file_size'],
                 'summary' => $summary->toArray(),
                 'rows' => $pageData['rows'],
                 'filtered_total' => $pageData['filtered_total'],
@@ -92,10 +93,13 @@ final class ApiController
                 (bool) $meta['applied'],
             );
 
+            $fileSize = isset($meta['file_size']) ? (int) $meta['file_size'] : (int) (@filesize((string) $meta['csv_path']) ?: 0);
+
             $this->json(200, [
                 'upload_id' => $uploadId,
                 'preview_token' => !(bool) $meta['applied'] ? (string) $meta['preview_token'] : null,
                 'filename' => $meta['filename'],
+                'file_size' => $fileSize,
                 'applied' => (bool) $meta['applied'],
                 'summary' => $pageData['summary']->toArray(),
                 'rows' => $pageData['rows'],
@@ -121,10 +125,13 @@ final class ApiController
                 (bool) $meta['applied'],
             );
 
+            $fileSize = isset($meta['file_size']) ? (int) $meta['file_size'] : (int) (@filesize((string) $meta['csv_path']) ?: 0);
+
             $this->json(200, [
                 'upload_id' => $uploadId,
                 'preview_token' => !(bool) $meta['applied'] ? (string) $meta['preview_token'] : null,
                 'filename' => $meta['filename'],
+                'file_size' => $fileSize,
                 'applied' => (bool) $meta['applied'],
                 'summary' => $summary->toArray(),
                 'rows' => $pageData['rows'],

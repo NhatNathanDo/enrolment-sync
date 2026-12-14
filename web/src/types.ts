@@ -56,6 +56,7 @@ export interface PreviewResponse {
   upload_id: string;
   preview_token?: string | null;
   filename: string;
+  file_size?: number;
   applied?: boolean;
   summary: ImportSummary;
   rows: PreviewRow[];

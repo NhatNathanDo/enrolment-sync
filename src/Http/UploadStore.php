@@ -67,6 +67,7 @@ final class UploadStore
             'upload_id' => $uploadId,
             'preview_token' => $previewToken,
             'filename' => $safeDisplayName,
+            'file_size' => $size,
             'file_hash' => $fileHash,
             'applied' => false,
             'created_at' => gmdate('c'),
@@ -81,6 +82,7 @@ final class UploadStore
             'preview_token' => $previewToken,
             'csv_path' => $csvPath,
             'filename' => $safeDisplayName,
+            'file_size' => $size,
             'file_hash' => $fileHash,
         ];
     }

@@ -202,6 +202,17 @@ export function App() {
     };
   }, [preview?.upload_id, filters.action, filters.reason, filters.search, filters.page, filters.limit]);
 
+  // Auto-dismiss success banner after 5 seconds.
+  useEffect(() => {
+    if (!applyResult) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setApplyResult(null);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [applyResult]);
+
   const handleApply = async () => {
     if (!preview || !previewToken) {
       return;

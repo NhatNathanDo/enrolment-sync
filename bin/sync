@@ -1,0 +1,11 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/src/autoload.php';
+
+use App\Cli\SyncCommand;
+
+$command = new SyncCommand();
+exit($command->run($argv, STDOUT, STDERR));

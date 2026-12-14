@@ -13,7 +13,9 @@ final class Connection
     {
         // TODO(security): For production deployments, enforce sslmode=verify-full (mTLS)
         // and use a least-privilege database role rather than a shared local dev user.
-        $pdo = new PDO(
+        // PDO::connect() in PHP 8.4 returns a driver-specific Pdo\Pgsql subclass
+        // exposing native PostgreSQL COPY support (copyFromArray / copyFromFile).
+        $pdo = PDO::connect(
             $config->dsn(),
             $config->user,
             $config->password,

@@ -438,4 +438,68 @@ $t->test('200,000-row CSV dry-run completes within PHP memory_limit=128M', stati
     @unlink($outJson);
 });
 
+$t->test('Persisted preview cache serves filtered queries and rejects without re-parsing CSV', static function () use ($t, $root, $pdo, $resetDb): void {
+    $resetDb();
+
+    $importer = new EnrolmentImporter($pdo, new CsvFileReader(), new RowValidator(new Normaliser()));
+    $uploadId = bin2hex(random_bytes(16));
+    $summary = $importer->persistPreview($root . '/sample/enrolments_sample.csv', $uploadId);
+
+    $t->assertSame(36, $summary->total);
+    $t->assertSame(32, $summary->create);
+    $t->assertSame(2, $summary->skip);
+    $t->assertSame(2, $summary->conflict);
+
+    // Persisting preview must NOT write to enrolments table
+    $t->assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM enrolments')->fetchColumn());
+
+    $filtered = $importer->queryPersistedPreview($uploadId, ['action' => 'conflict', 'limit' => 50, 'offset' => 0], false);
+    $t->assertSame(2, $filtered['filtered_total']);
+    $t->assertSame(2, count($filtered['rows']));
+
+    $rejects = [];
+    $importer->streamPersistedRejects($uploadId, static function (array $row) use (&$rejects): void {
+        $rejects[] = $row;
+    });
+    $t->assertSame(4, count($rejects));
+});
+
+$t->test('500,000-row CSV dry-run completes within PHP memory_limit=128M', static function () use ($t, $root, $resetDb): void {
+    $resetDb();
+
+    $bigCsv = sys_get_temp_dir() . '/enrol_500k_' . bin2hex(random_bytes(4)) . '.csv';
+    $outJson = sys_get_temp_dir() . '/enrol_500k_' . bin2hex(random_bytes(4)) . '.json';
+
+    $fh = fopen($bigCsv, 'wb');
+    if ($fh === false) {
+        throw new \RuntimeException('Unable to create 500k benchmark CSV');
+    }
+    fwrite($fh, "email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at\n");
+    for ($i = 1; $i <= 500000; $i++) {
+        fwrite($fh, "user{$i}@example.com,First{$i},Last{$i},CS101,student,2026-03-10T09:00:00,2026-11-10T17:00:00,active,2026-02-10T08:00:00\n");
+    }
+    fclose($fh);
+
+    $start = microtime(true);
+    $res = runProcess(sprintf(
+        'php -d memory_limit=128M %s/bin/sync import --file %s --dry-run --format=json > %s',
+        escapeshellarg($root),
+        escapeshellarg($bigCsv),
+        escapeshellarg($outJson),
+    ));
+    $elapsed = microtime(true) - $start;
+
+    $t->assertSame(0, $res['exit'], '500k dry-run failed: ' . $res['stderr']);
+    $rf = fopen($outJson, 'rb');
+    fseek($rf, -64, SEEK_END);
+    $tail = fread($rf, 64);
+    fclose($rf);
+    $t->assertTrue(str_contains((string) $tail, '{"line":500000,"action":"create","reason":"ok"}]}'), 'Unexpected 500k JSON suffix');
+
+    echo sprintf("       (500,000 rows dry-run finished in %.2fs under memory_limit=128M)\n", $elapsed);
+
+    @unlink($bigCsv);
+    @unlink($outJson);
+});
+
 exit($t->summary());

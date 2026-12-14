@@ -36,7 +36,7 @@ services:
     command:
       - sh
       - -c
-      - php bin/sync create-schema && php -d memory_limit=128M -d upload_max_filesize=50M -d post_max_size=55M -S 0.0.0.0:8000 public/index.php
+      - php bin/sync create-schema && php -d memory_limit=128M -d upload_max_filesize=150M -d post_max_size=155M -S 0.0.0.0:8000 public/index.php
 
   web:
     image: node:22

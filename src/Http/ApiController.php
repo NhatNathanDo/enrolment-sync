@@ -44,22 +44,12 @@ final class ApiController
                 (int) $file['size'],
             );
 
-            $limit = 100;
-            $rows = [];
-            $filteredTotal = 0;
-
-            $summary = $this->importer->run(
-                csvPath: $stored['csv_path'],
-                dryRun: true,
-                onRow: static function (array $row) use (&$rows): void {
-                    $rows[] = $row;
-                },
-                filter: ['limit' => $limit, 'offset' => 0],
-                includeDetails: true,
-                originalFilename: $stored['filename'],
-                onFilteredCount: static function (int $count) use (&$filteredTotal): void {
-                    $filteredTotal = $count;
-                },
+            $limit = 50;
+            $summary = $this->importer->persistPreview($stored['csv_path'], $stored['upload_id']);
+            $pageData = $this->importer->queryPersistedPreview(
+                $stored['upload_id'],
+                ['limit' => $limit, 'offset' => 0],
+                false,
             );
 
             $this->json(200, [
@@ -67,8 +57,8 @@ final class ApiController
                 'preview_token' => $stored['preview_token'],
                 'filename' => $stored['filename'],
                 'summary' => $summary->toArray(),
-                'rows' => $rows,
-                'filtered_total' => $filteredTotal,
+                'rows' => $pageData['rows'],
+                'filtered_total' => $pageData['filtered_total'],
                 'page' => 1,
                 'limit' => $limit,
             ]);
@@ -90,36 +80,25 @@ final class ApiController
             $limit = min(500, max(1, (int) ($_GET['limit'] ?? 100)));
             $offset = ($page - 1) * $limit;
 
-            $rows = [];
-            $filteredTotal = 0;
-
-            $summary = $this->importer->run(
-                csvPath: (string) $meta['csv_path'],
-                dryRun: true,
-                onRow: static function (array $row) use (&$rows): void {
-                    $rows[] = $row;
-                },
-                filter: [
+            $pageData = $this->importer->queryPersistedPreview(
+                $uploadId,
+                [
                     'action' => $action !== '' ? $action : null,
                     'reason' => $reason !== '' ? $reason : null,
                     'search' => $search !== '' ? $search : null,
                     'limit' => $limit,
                     'offset' => $offset,
                 ],
-                includeDetails: true,
-                originalFilename: (string) $meta['filename'],
-                onFilteredCount: static function (int $count) use (&$filteredTotal): void {
-                    $filteredTotal = $count;
-                },
+                (bool) $meta['applied'],
             );
 
             $this->json(200, [
                 'upload_id' => $uploadId,
                 'filename' => $meta['filename'],
                 'applied' => (bool) $meta['applied'],
-                'summary' => $summary->toArray(),
-                'rows' => $rows,
-                'filtered_total' => $filteredTotal,
+                'summary' => $pageData['summary']->toArray(),
+                'rows' => $pageData['rows'],
+                'filtered_total' => $pageData['filtered_total'],
                 'page' => $page,
                 'limit' => $limit,
             ]);
@@ -192,10 +171,9 @@ final class ApiController
                 'notes',
             ], ',', '"', '');
 
-            $this->importer->run(
-                csvPath: (string) $meta['csv_path'],
-                dryRun: true,
-                onRow: static function (array $row) use ($out): void {
+            $this->importer->streamPersistedRejects(
+                $uploadId,
+                static function (array $row) use ($out): void {
                     $raw = is_array($row['raw'] ?? null) ? $row['raw'] : [];
                     fputcsv($out, [
                         (string) $row['line'],
@@ -214,9 +192,6 @@ final class ApiController
                         (string) ($raw['notes'] ?? $row['notes'] ?? ''),
                     ], ',', '"', '');
                 },
-                filter: ['only_rejects' => true],
-                includeDetails: true,
-                originalFilename: (string) $meta['filename'],
             );
 
             fclose($out);

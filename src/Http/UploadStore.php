@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class UploadStore
 {
-    public const int MAX_BYTES = 52_428_800; // 50 MB (handles 200k+ row CSVs)
+    public const int MAX_BYTES = 157_286_400; // 150 MB (handles 1M+ row CSVs)
 
     private readonly string $baseDir;
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { applyImport, fetchPreviewRows, getRejectsCsvUrl, uploadPreview } from './api';
 import type { ActionType, ApplyResponse, PreviewResponse, PreviewRow, RowFilters } from './types';
 
@@ -18,7 +18,25 @@ const REASON_OPTIONS = [
   'malformed_row',
 ];
 
-function computeFieldDiffs(row: PreviewRow): string[] {
+function formatCompactUtcDate(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(d);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function computeFieldDiffs(row: PreviewRow): Array<{ field: string; from: string; to: string }> {
   if (row.action !== 'update' || !row.existing) {
     return [];
   }
@@ -34,19 +52,21 @@ function computeFieldDiffs(row: PreviewRow): string[] {
     { key: 'notes', label: 'notes' },
   ];
 
-  const diffs: string[] = [];
+  const diffs: Array<{ field: string; from: string; to: string }> = [];
   for (const { key, label } of fields) {
     const prev = row.existing[key] ?? '';
     const next = row[key] ?? '';
     if (prev !== next) {
-      diffs.push(`${label}: "${prev}" -> "${next}"`);
+      diffs.push({ field: label, from: prev || '(empty)', to: next || '(empty)' });
     }
   }
   return diffs;
 }
 
 export function App() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewToken, setPreviewToken] = useState<string | null>(null);
   const [applyResult, setApplyResult] = useState<ApplyResponse | null>(null);
@@ -68,10 +88,20 @@ export function App() {
     setError(null);
   };
 
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0] ?? null;
+    if (file) {
+      setSelectedFile(file);
+      setError(null);
+    }
+  };
+
   const handleUploadSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedFile) {
-      setError('Please choose a CSV file first.');
+      setError('Select a CSV file to preview.');
       return;
     }
 
@@ -109,7 +139,7 @@ export function App() {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to filter preview rows.');
+          setError(err instanceof Error ? err.message : 'Failed to load preview rows.');
         }
       } finally {
         if (!cancelled) {
@@ -146,255 +176,299 @@ export function App() {
 
   const totalPages = preview ? Math.max(1, Math.ceil(preview.filtered_total / filters.limit)) : 1;
   const rejectCount = preview ? preview.summary.skip + preview.summary.conflict : 0;
+  const pendingWrites = preview ? preview.summary.create + preview.summary.update : 0;
 
   return (
-    <div className="container">
-      <header className="header">
-        <h1>Enrolment Sync</h1>
-        <p className="subtitle">
-          Upload a SIS enrolment CSV to preview changes, review validation issues, and apply updates to PostgreSQL.
-        </p>
+    <div className="page">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <div>
+              <h1>Enrolment Sync</h1>
+              <p>SIS CSV import &amp; diff review</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleUploadSubmit} className="upload-bar">
+            <div
+              className={`file-picker ${dragging ? 'is-dragging' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleFileChange}
+                disabled={loading || applying}
+                className="sr-only"
+                aria-label="Choose CSV file"
+              />
+              {selectedFile ? (
+                <span className="file-selected">
+                  <span className="file-name">{selectedFile.name}</span>
+                  <span className="file-size">{formatBytes(selectedFile.size)}</span>
+                </span>
+              ) : (
+                <span className="file-placeholder">Choose or drop a .csv file</span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={!selectedFile || loading || applying}
+            >
+              {loading ? 'Analysing...' : 'Preview'}
+            </button>
+          </form>
+        </div>
       </header>
 
-      <section className="card upload-section">
-        <form onSubmit={handleUploadSubmit} className="upload-form">
-          <label className="file-label" htmlFor="csv-file">
-            CSV File
-          </label>
-          <input
-            id="csv-file"
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleFileChange}
-            disabled={loading || applying}
-          />
-          <button type="submit" className="btn btn-primary" disabled={!selectedFile || loading || applying}>
-            {loading ? 'Processing...' : 'Preview Import'}
-          </button>
-        </form>
-      </section>
+      <main className="main">
+        {error && (
+          <div className="notice notice-error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
 
-      {error && (
-        <div className="banner banner-error" role="alert">
-          {error}
-        </div>
-      )}
+        {applyResult && (
+          <div className="notice notice-success" role="status">
+            <span>
+              Applied <strong>{applyResult.filename}</strong> — {applyResult.summary.create} created,{' '}
+              {applyResult.summary.update} updated, {applyResult.summary.unchanged} unchanged,{' '}
+              {applyResult.summary.skip} skipped, {applyResult.summary.conflict} conflicts.
+            </span>
+          </div>
+        )}
 
-      {applyResult && (
-        <div className="banner banner-success" role="status">
-          <strong>Import applied ({applyResult.filename}):</strong>{' '}
-          {applyResult.summary.create} created, {applyResult.summary.update} updated,{' '}
-          {applyResult.summary.unchanged} unchanged, {applyResult.summary.skip} skipped,{' '}
-          {applyResult.summary.conflict} conflicts.
-        </div>
-      )}
-
-      {preview && (
-        <>
-          <section className="summary-grid" aria-label="Import summary">
-            <button
-              type="button"
-              className={`summary-card ${filters.action === '' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: '', page: 1 }))}
-            >
-              <span className="summary-label">Total</span>
-              <span className="summary-value">{preview.summary.total}</span>
-            </button>
-            <button
-              type="button"
-              className={`summary-card card-create ${filters.action === 'create' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: 'create', page: 1 }))}
-            >
-              <span className="summary-label">Create</span>
-              <span className="summary-value">{preview.summary.create}</span>
-            </button>
-            <button
-              type="button"
-              className={`summary-card card-update ${filters.action === 'update' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: 'update', page: 1 }))}
-            >
-              <span className="summary-label">Update</span>
-              <span className="summary-value">{preview.summary.update}</span>
-            </button>
-            <button
-              type="button"
-              className={`summary-card card-unchanged ${filters.action === 'unchanged' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: 'unchanged', page: 1 }))}
-            >
-              <span className="summary-label">Unchanged</span>
-              <span className="summary-value">{preview.summary.unchanged}</span>
-            </button>
-            <button
-              type="button"
-              className={`summary-card card-skip ${filters.action === 'skip' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: 'skip', page: 1 }))}
-            >
-              <span className="summary-label">Skip</span>
-              <span className="summary-value">{preview.summary.skip}</span>
-            </button>
-            <button
-              type="button"
-              className={`summary-card card-conflict ${filters.action === 'conflict' ? 'active' : ''}`}
-              onClick={() => setFilters((f) => ({ ...f, action: 'conflict', page: 1 }))}
-            >
-              <span className="summary-label">Conflict</span>
-              <span className="summary-value">{preview.summary.conflict}</span>
-            </button>
+        {!preview ? (
+          <section className="empty-state">
+            <h2>No file loaded</h2>
+            <p>
+              Select a CSV export above to validate records, convert <code>Pacific/Auckland</code>{' '}
+              timestamps to UTC, and inspect the database diff before applying changes.
+            </p>
           </section>
-
-          <section className="card actions-bar">
-            <div className="filters">
-              <select
-                aria-label="Filter by action"
-                value={filters.action}
-                onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value, page: 1 }))}
-              >
-                <option value="">All actions</option>
-                {ACTION_OPTIONS.map((action) => (
-                  <option key={action} value={action}>
-                    {action}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="Filter by reason"
-                value={filters.reason}
-                onChange={(e) => setFilters((f) => ({ ...f, reason: e.target.value, page: 1 }))}
-              >
-                <option value="">All reasons</option>
-                {REASON_OPTIONS.map((reason) => (
-                  <option key={reason} value={reason}>
-                    {reason}
-                  </option>
-                ))}
-              </select>
-
-              <input
-                type="search"
-                aria-label="Search rows"
-                placeholder="Search email, name, course..."
-                value={filters.search}
-                onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value, page: 1 }))}
-              />
-            </div>
-
-            <div className="action-buttons">
-              {rejectCount > 0 && (
-                <a
-                  href={getRejectsCsvUrl(preview.upload_id)}
-                  download="rejects.csv"
-                  className="btn btn-secondary"
-                >
-                  Download rejects.csv ({rejectCount})
-                </a>
-              )}
-
-              <button
-                type="button"
-                className="btn btn-success"
-                onClick={handleApply}
-                disabled={applying || !previewToken || preview.applied}
-              >
-                {applying
-                  ? 'Applying...'
-                  : preview.applied
-                    ? 'Applied'
-                    : `Apply Import (${preview.summary.create + preview.summary.update} changes)`}
-              </button>
-            </div>
-          </section>
-
-          <section className="card table-wrapper">
-            <div className="table-meta">
-              <span>
-                Showing {preview.rows.length} of {preview.filtered_total} matching rows (file: {preview.filename})
-              </span>
-              <div className="pagination">
+        ) : (
+          <>
+            <section className="metrics-strip" aria-label="Import summary">
+              {(
+                [
+                  { key: '', label: 'Total', value: preview.summary.total, tone: 'neutral' },
+                  { key: 'create', label: 'Create', value: preview.summary.create, tone: 'create' },
+                  { key: 'update', label: 'Update', value: preview.summary.update, tone: 'update' },
+                  { key: 'unchanged', label: 'Unchanged', value: preview.summary.unchanged, tone: 'unchanged' },
+                  { key: 'skip', label: 'Skip', value: preview.summary.skip, tone: 'skip' },
+                  { key: 'conflict', label: 'Conflict', value: preview.summary.conflict, tone: 'conflict' },
+                ] as const
+              ).map((item) => (
                 <button
+                  key={item.label}
                   type="button"
-                  className="btn btn-small"
-                  disabled={filters.page <= 1 || loading}
-                  onClick={() => setFilters((f) => ({ ...f, page: Math.max(1, f.page - 1) }))}
+                  className={`metric-cell tone-${item.tone} ${filters.action === item.key ? 'is-active' : ''}`}
+                  onClick={() => setFilters((f) => ({ ...f, action: item.key, page: 1 }))}
                 >
-                  Previous
+                  <span className="metric-label">{item.label}</span>
+                  <span className="metric-value">{item.value.toLocaleString()}</span>
                 </button>
-                <span>
-                  Page {filters.page} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-small"
-                  disabled={filters.page >= totalPages || loading}
-                  onClick={() => setFilters((f) => ({ ...f, page: Math.min(totalPages, f.page + 1) }))}
-                >
-                  Next
-                </button>
+              ))}
+            </section>
+
+            <section className="panel">
+              <div className="toolbar">
+                <div className="toolbar-filters">
+                  <input
+                    type="search"
+                    className="input-search"
+                    aria-label="Search rows"
+                    placeholder="Filter by email, name, course..."
+                    value={filters.search}
+                    onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value, page: 1 }))}
+                  />
+
+                  <select
+                    className="select"
+                    aria-label="Filter by action"
+                    value={filters.action}
+                    onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value, page: 1 }))}
+                  >
+                    <option value="">Action: All</option>
+                    {ACTION_OPTIONS.map((action) => (
+                      <option key={action} value={action}>
+                        {action}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    className="select"
+                    aria-label="Filter by reason"
+                    value={filters.reason}
+                    onChange={(e) => setFilters((f) => ({ ...f, reason: e.target.value, page: 1 }))}
+                  >
+                    <option value="">Reason: All</option>
+                    {REASON_OPTIONS.map((reason) => (
+                      <option key={reason} value={reason}>
+                        {reason}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="toolbar-actions">
+                  {rejectCount > 0 && (
+                    <a
+                      href={getRejectsCsvUrl(preview.upload_id)}
+                      download="rejects.csv"
+                      className="btn btn-outline"
+                    >
+                      rejects.csv ({rejectCount})
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleApply}
+                    disabled={applying || !previewToken || preview.applied}
+                  >
+                    {applying
+                      ? 'Applying...'
+                      : preview.applied
+                        ? 'Applied'
+                        : pendingWrites > 0
+                          ? `Apply ${pendingWrites.toLocaleString()} change${pendingWrites === 1 ? '' : 's'}`
+                          : 'Apply (no changes)'}
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <table className="preview-table">
-              <thead>
-                <tr>
-                  <th>Line</th>
-                  <th>Action</th>
-                  <th>Reason</th>
-                  <th>Email</th>
-                  <th>Name</th>
-                  <th>Course</th>
-                  <th>Role / Status</th>
-                  <th>Window (UTC)</th>
-                  <th>Details / Diff</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="empty-cell">
-                      No rows match the current filter.
-                    </td>
-                  </tr>
-                ) : (
-                  preview.rows.map((row) => {
-                    const diffs = computeFieldDiffs(row);
-                    return (
-                      <tr key={row.line} className={`row-${row.action}`}>
-                        <td>{row.line}</td>
-                        <td>
-                          <span className={`badge badge-${row.action}`}>{row.action}</span>
-                        </td>
-                        <td>
-                          <code>{row.reason}</code>
-                        </td>
-                        <td>{row.email ?? '—'}</td>
-                        <td>{[row.first_name, row.last_name].filter(Boolean).join(' ') || '—'}</td>
-                        <td>{row.course_code ?? '—'}</td>
-                        <td>
-                          {row.role ?? '—'} / {row.status ?? '—'}
-                        </td>
-                        <td className="dates-cell">
-                          {row.starts_at && row.ends_at ? `${row.starts_at} -> ${row.ends_at}` : '—'}
-                        </td>
-                        <td className="detail-cell">
-                          {diffs.length > 0 ? (
-                            <ul className="diff-list">
-                              {diffs.map((d) => (
-                                <li key={d}>{d}</li>
-                              ))}
-                            </ul>
-                          ) : (
-                            row.detail ?? ''
-                          )}
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="col-line">#</th>
+                      <th className="col-status">Status</th>
+                      <th className="col-person">Person</th>
+                      <th className="col-course">Enrolment</th>
+                      <th className="col-window">Window (UTC)</th>
+                      <th className="col-detail">Notes / Diff</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="empty-row">
+                          No rows match the current filter.
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </section>
-        </>
-      )}
+                    ) : (
+                      preview.rows.map((row) => {
+                        const diffs = computeFieldDiffs(row);
+                        const fullName = [row.first_name, row.last_name].filter(Boolean).join(' ');
+                        const isoTitle =
+                          row.starts_at && row.ends_at ? `${row.starts_at} -> ${row.ends_at}` : undefined;
+
+                        return (
+                          <tr key={row.line}>
+                            <td className="col-line mono">{row.line}</td>
+                            <td className="col-status">
+                              <span className={`status-tag status-${row.action}`}>
+                                <span className="status-dot" aria-hidden="true" />
+                                {row.action}
+                              </span>
+                              <div className="sub-mono">{row.reason}</div>
+                            </td>
+                            <td className="col-person">
+                              <div className="cell-primary">{fullName || '—'}</div>
+                              <div className="cell-secondary mono">{row.email ?? '—'}</div>
+                            </td>
+                            <td className="col-course">
+                              <div className="cell-primary">{row.course_code ?? '—'}</div>
+                              <div className="cell-secondary">
+                                {row.role ?? '—'} · {row.status ?? '—'}
+                              </div>
+                            </td>
+                            <td className="col-window" title={isoTitle}>
+                              {row.starts_at && row.ends_at ? (
+                                <span className="window-range">
+                                  {formatCompactUtcDate(row.starts_at)} – {formatCompactUtcDate(row.ends_at)}
+                                </span>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                            <td className="col-detail">
+                              {diffs.length > 0 ? (
+                                <ul className="diff-list">
+                                  {diffs.map((d) => (
+                                    <li key={d.field}>
+                                      <span className="diff-field">{d.field}:</span>{' '}
+                                      <span className="diff-old">{d.from}</span>{' '}
+                                      <span className="diff-arrow">-&gt;</span>{' '}
+                                      <span className="diff-new">{d.to}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <span className="detail-text">{row.detail ?? '—'}</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="table-footer">
+                <span className="footer-info">
+                  Showing <strong>{preview.rows.length}</strong> of{' '}
+                  <strong>{preview.filtered_total.toLocaleString()}</strong> rows ·{' '}
+                  <span className="mono">{preview.filename}</span>
+                </span>
+                <div className="pagination">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={filters.page <= 1 || loading}
+                    onClick={() => setFilters((f) => ({ ...f, page: Math.max(1, f.page - 1) }))}
+                  >
+                    Previous
+                  </button>
+                  <span className="page-indicator">
+                    {filters.page} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={filters.page >= totalPages || loading}
+                    onClick={() => setFilters((f) => ({ ...f, page: Math.min(totalPages, f.page + 1) }))}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+      </main>
     </div>
   );
 }

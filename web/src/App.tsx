@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { applyImport, fetchPreviewRows, getRejectsCsvUrl, refreshPreview, uploadPreview } from './api';
 import type { ActionType, ApplyResponse, PreviewResponse, PreviewRow, RowFilters } from './types';
 
@@ -132,35 +132,14 @@ export function App() {
     };
   }, []);
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
+  const runUploadPreview = async (file: File) => {
     setSelectedFile(file);
-    setError(null);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    const file = event.dataTransfer.files?.[0] ?? null;
-    if (file) {
-      setSelectedFile(file);
-      setError(null);
-    }
-  };
-
-  const handleUploadSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!selectedFile) {
-      setError('Select a CSV file to preview.');
-      return;
-    }
-
     setLoading(true);
     setError(null);
     setApplyResult(null);
 
     try {
-      const data = await uploadPreview(selectedFile);
+      const data = await uploadPreview(file);
       setPreview(data);
       setPreviewToken(data.preview_token ?? null);
       writeUploadIdToUrl(data.upload_id);
@@ -169,6 +148,23 @@ export function App() {
       setError(err instanceof Error ? err.message : 'Failed to preview CSV.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (file) {
+      void runUploadPreview(file);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0] ?? null;
+    if (file) {
+      void runUploadPreview(file);
     }
   };
 
@@ -273,7 +269,7 @@ export function App() {
             </div>
           </div>
 
-          <form onSubmit={handleUploadSubmit} className="upload-bar">
+          <div className="upload-bar">
             <div
               className={`file-picker ${dragging ? 'is-dragging' : ''}`}
               onDragOver={(e) => {
@@ -282,11 +278,15 @@ export function App() {
               }}
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (!loading && !applying) {
+                  fileInputRef.current?.click();
+                }
+              }}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if ((e.key === 'Enter' || e.key === ' ') && !loading && !applying) {
                   e.preventDefault();
                   fileInputRef.current?.click();
                 }
@@ -301,24 +301,23 @@ export function App() {
                 className="sr-only"
                 aria-label="Choose CSV file"
               />
-              {selectedFile ? (
+              {loading ? (
+                <span className="file-placeholder">Analysing CSV...</span>
+              ) : selectedFile ? (
                 <span className="file-selected">
                   <span className="file-name">{selectedFile.name}</span>
                   <span className="file-size">{formatBytes(selectedFile.size)}</span>
+                </span>
+              ) : preview ? (
+                <span className="file-selected">
+                  <span className="file-name">{preview.filename}</span>
+                  <span className="file-size">Change file</span>
                 </span>
               ) : (
                 <span className="file-placeholder">Choose or drop a .csv file</span>
               )}
             </div>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={!selectedFile || loading || applying}
-            >
-              {loading ? 'Analysing...' : 'Preview'}
-            </button>
-          </form>
+          </div>
         </div>
       </header>
 

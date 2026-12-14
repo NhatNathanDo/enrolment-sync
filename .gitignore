@@ -1,0 +1,8 @@
+/vendor/
+/web/node_modules/
+/web/dist/
+/.pgdata/
+/.env
+*.log
+.DS_Store
+*:Zone.Identifier

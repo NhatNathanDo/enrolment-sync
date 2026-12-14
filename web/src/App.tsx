@@ -213,7 +213,9 @@ export function App() {
       const result = await applyImport(preview.upload_id, previewToken);
       setApplyResult(result);
       setPreviewToken(null);
-      setPreview((prev) => (prev ? { ...prev, applied: true } : prev));
+      const refreshed = await refreshPreview(preview.upload_id);
+      setPreview(refreshed);
+      setFilters((f) => ({ ...f, page: 1 }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to apply import.');
     } finally {

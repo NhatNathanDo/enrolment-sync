@@ -54,7 +54,7 @@ export interface PreviewRow {
 
 export interface PreviewResponse {
   upload_id: string;
-  preview_token?: string;
+  preview_token?: string | null;
   filename: string;
   applied?: boolean;
   summary: ImportSummary;

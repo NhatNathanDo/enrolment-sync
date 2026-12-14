@@ -1,6 +1,22 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
-import { applyImport, fetchPreviewRows, getRejectsCsvUrl, uploadPreview } from './api';
+import { applyImport, fetchPreviewRows, getRejectsCsvUrl, refreshPreview, uploadPreview } from './api';
 import type { ActionType, ApplyResponse, PreviewResponse, PreviewRow, RowFilters } from './types';
+
+function readUploadIdFromUrl(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get('upload');
+  return id && /^[a-f0-9]{32}$/.test(id) ? id : null;
+}
+
+function writeUploadIdToUrl(uploadId: string | null): void {
+  const url = new URL(window.location.href);
+  if (uploadId) {
+    url.searchParams.set('upload', uploadId);
+  } else {
+    url.searchParams.delete('upload');
+  }
+  window.history.replaceState(null, '', url.pathname + url.search);
+}
 
 const ACTION_OPTIONS: ActionType[] = ['create', 'update', 'unchanged', 'skip', 'conflict'];
 
@@ -71,6 +87,7 @@ export function App() {
   const [previewToken, setPreviewToken] = useState<string | null>(null);
   const [applyResult, setApplyResult] = useState<ApplyResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,6 +98,39 @@ export function App() {
     page: 1,
     limit: 50,
   });
+
+  // Restore last active preview across page refreshes (F5) via URL ?upload=<id>.
+  useEffect(() => {
+    const initialUploadId = readUploadIdFromUrl();
+    if (!initialUploadId) {
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    fetchPreviewRows(initialUploadId, { action: '', reason: '', search: '', page: 1, limit: 50 })
+      .then((data) => {
+        if (!cancelled) {
+          setPreview(data);
+          setPreviewToken(data.preview_token ?? null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          writeUploadIdToUrl(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
@@ -113,6 +163,7 @@ export function App() {
       const data = await uploadPreview(selectedFile);
       setPreview(data);
       setPreviewToken(data.preview_token ?? null);
+      writeUploadIdToUrl(data.upload_id);
       setFilters({ action: '', reason: '', search: '', page: 1, limit: 50 });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to preview CSV.');
@@ -171,6 +222,38 @@ export function App() {
       setError(err instanceof Error ? err.message : 'Failed to apply import.');
     } finally {
       setApplying(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!preview) {
+      return;
+    }
+    setRefreshing(true);
+    setError(null);
+
+    try {
+      const data = await refreshPreview(preview.upload_id);
+      setPreview(data);
+      setPreviewToken(data.preview_token ?? null);
+      setFilters((f) => ({ ...f, page: 1 }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh preview.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleClear = () => {
+    setSelectedFile(null);
+    setPreview(null);
+    setPreviewToken(null);
+    setApplyResult(null);
+    setError(null);
+    setFilters({ action: '', reason: '', search: '', page: 1, limit: 50 });
+    writeUploadIdToUrl(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
   };
 
@@ -331,6 +414,26 @@ export function App() {
                 </div>
 
                 <div className="toolbar-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={handleRefresh}
+                    disabled={loading || refreshing || applying}
+                    title="Re-evaluate this CSV against the current database state"
+                  >
+                    {refreshing ? 'Refreshing...' : 'Refresh'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={handleClear}
+                    disabled={loading || refreshing || applying}
+                    title="Clear current preview and reset"
+                  >
+                    Clear
+                  </button>
+
                   {rejectCount > 0 && (
                     <a
                       href={getRejectsCsvUrl(preview.upload_id)}

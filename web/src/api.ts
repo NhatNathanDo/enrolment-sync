@@ -44,6 +44,14 @@ export async function fetchPreviewRows(
   return parseJsonResponse<PreviewResponse>(res);
 }
 
+export async function refreshPreview(uploadId: string): Promise<PreviewResponse> {
+  const res = await fetch(`${API_BASE}/api/imports/${encodeURIComponent(uploadId)}/refresh`, {
+    method: 'POST',
+  });
+
+  return parseJsonResponse<PreviewResponse>(res);
+}
+
 export async function applyImport(uploadId: string, previewToken: string): Promise<ApplyResponse> {
   const res = await fetch(`${API_BASE}/api/imports/${encodeURIComponent(uploadId)}/apply`, {
     method: 'POST',

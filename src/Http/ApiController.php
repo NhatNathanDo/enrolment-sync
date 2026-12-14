@@ -94,12 +94,42 @@ final class ApiController
 
             $this->json(200, [
                 'upload_id' => $uploadId,
+                'preview_token' => !(bool) $meta['applied'] ? (string) $meta['preview_token'] : null,
                 'filename' => $meta['filename'],
                 'applied' => (bool) $meta['applied'],
                 'summary' => $pageData['summary']->toArray(),
                 'rows' => $pageData['rows'],
                 'filtered_total' => $pageData['filtered_total'],
                 'page' => $page,
+                'limit' => $limit,
+            ]);
+        } catch (CsvException|RuntimeException $e) {
+            $this->json(400, ['error' => $e->getMessage()]);
+        }
+    }
+
+    public function refreshPreview(string $uploadId): void
+    {
+        try {
+            $meta = $this->uploads->getUpload($uploadId);
+            $limit = 50;
+
+            $summary = $this->importer->persistPreview((string) $meta['csv_path'], $uploadId);
+            $pageData = $this->importer->queryPersistedPreview(
+                $uploadId,
+                ['limit' => $limit, 'offset' => 0],
+                (bool) $meta['applied'],
+            );
+
+            $this->json(200, [
+                'upload_id' => $uploadId,
+                'preview_token' => !(bool) $meta['applied'] ? (string) $meta['preview_token'] : null,
+                'filename' => $meta['filename'],
+                'applied' => (bool) $meta['applied'],
+                'summary' => $summary->toArray(),
+                'rows' => $pageData['rows'],
+                'filtered_total' => $pageData['filtered_total'],
+                'page' => 1,
                 'limit' => $limit,
             ]);
         } catch (CsvException|RuntimeException $e) {

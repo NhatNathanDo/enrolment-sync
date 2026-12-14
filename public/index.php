@@ -73,6 +73,11 @@ try {
         exit;
     }
 
+    if ($method === 'POST' && preg_match('#^/api/imports/([a-f0-9]{32})/refresh$#', $path, $m) === 1) {
+        $controller->refreshPreview($m[1]);
+        exit;
+    }
+
     if ($method === 'POST' && preg_match('#^/api/imports/([a-f0-9]{32})/apply$#', $path, $m) === 1) {
         $controller->apply($m[1]);
         exit;

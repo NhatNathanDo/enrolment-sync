@@ -1,0 +1,27 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/src/autoload.php';
+
+use App\Config\DatabaseConfig;
+use App\Database\Connection;
+use App\Database\SchemaManager;
+use App\Import\CsvFileReader;
+use App\Import\EnrolmentImporter;
+use App\Import\Normaliser;
+use App\Import\RowValidator;
+use App\Mcp\McpServer;
+
+$pdo = Connection::create(DatabaseConfig::fromEnv());
+(new SchemaManager($pdo))->createSchema();
+
+$importer = new EnrolmentImporter(
+    $pdo,
+    new CsvFileReader(),
+    new RowValidator(new Normaliser()),
+);
+
+$server = new McpServer($importer);
+$server->serve(STDIN, STDOUT);

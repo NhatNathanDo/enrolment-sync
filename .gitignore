@@ -1,6 +1,7 @@
 /vendor/
 /web/node_modules/
 /web/dist/
+*.tsbuildinfo
 /.pgdata/
 /.env
 *.log
